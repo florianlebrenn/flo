@@ -1,0 +1,77 @@
+{
+    "title": "Consultant ingénieur IA — Go / TypeScript / React",
+    "domains": [
+        "Backend Go & API REST",
+        "Frontend React / TypeScript",
+        "MLOps & Intelligence Artificielle",
+        "Cloud & DevOps"
+    ],
+    "skills": {
+        "languages": [
+            "Go",
+            "TypeScript",
+            "React",
+            "Python",
+            "Node.js",
+            "PHP",
+            "Bash"
+        ],
+        "backend": [
+            "Clean Architecture",
+            "API REST / OpenAPI",
+            "JWT",
+            "PostgreSQL",
+            "Redis",
+            "S3"
+        ],
+        "frontend": [
+            "React 19",
+            "Vite",
+            "TailwindCSS",
+            "Storybook",
+            "Cypress",
+            "Vitest"
+        ],
+        "ia": [
+            "MCP",
+            "RAG",
+            "Prompt Engineering",
+            "API OpenAI / Anthropic",
+            "MLflow",
+            "scikit-learn",
+            "Machine learning",
+            "Évaluation de modèles"
+        ],
+        "web": [
+            "SEO technique",
+            "GEO",
+            "Données structurées",
+            "llms.txt",
+            "Core Web Vitals"
+        ],
+        "ops": [
+            "Docker",
+            "Kubernetes / Helm",
+            "CI/CD",
+            "Cloudflare",
+            "Tailscale",
+            "OVHcloud"
+        ],
+        "cloud": [
+            "S3",
+            "Vercel",
+            "Firebase",
+            "DigitalOcean",
+            "OVH AI Endpoint"
+        ]
+    },
+    "years_experience": 10,
+    "highlights": [
+        "10+ ans d'expérience full-stack ; 4 ans chez OVHcloud (Go/React)",
+        "Formation certifiante IA (150 h, OPCO Atlas) en cours",
+        "Expérience Go / Node.js / React en environnement bancaire et en agence"
+    ],
+    "availability": "Janvier 2027 (présence ~70 % pendant la formation jusqu'à fin décembre 2026)",
+    "@context": "https://schema.org",
+    "@type": "Person"
+}
