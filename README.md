@@ -24,7 +24,9 @@ Windows (PowerShell):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/florianlebrenn/flo/releases/latest/download/flo-installer.ps1 | iex"
 ```
 
-Or download an archive for your platform from [the releases](https://github.com/florianlebrenn/flo/releases) and put `flo` on your `PATH`. Builds exist for macOS (Apple Silicon and Intel), Linux (x86-64 and ARM64) and Windows (x86-64).
+The script needs `curl` (or `wget`), `tar` and `xz`. It installs `flo` in `~/.cargo/bin`; set `FLO_INSTALL_DIR` to choose another folder.
+
+Or download an archive for your platform from [the releases](https://github.com/florianlebrenn/flo/releases) and put `flo` on your `PATH`. Builds exist for macOS (Apple Silicon and Intel), Linux (x86-64 and ARM64, static: any distribution, Alpine included) and Windows (x86-64, also runs on Windows on ARM).
 
 From source, with Rust 1.85 or later: `cargo install --locked --git https://github.com/florianlebrenn/flo`.
 
@@ -63,7 +65,7 @@ FLO_BASE_URL=http://localhost:8000 cargo run -- cv summary   # against a local A
 
 `src/summary.rs` parses and renders the response and has no I/O. `src/api.rs` does the HTTP. `tests/fixtures/cv_summary.json` is a copy of a real response.
 
-Releases are built by [dist](https://github.com/axodotdev/cargo-dist): bump the version in `Cargo.toml`, then push a tag such as `v0.1.0`.
+Releases are built by [dist](https://github.com/axodotdev/cargo-dist): bump the version in `Cargo.toml`, merge, then push a tag such as `v0.1.1`. The *Install check* workflow then installs the release with the commands above on macOS, Linux (Ubuntu, Alpine, Debian 11, Rocky Linux 8) and Windows, and runs it.
 
 ## License
 

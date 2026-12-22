@@ -1,0 +1,87 @@
+# Installs a published release the way the README says, then runs it.
+# Runs after each successful release, and on demand for any tag.
+name: Install check
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to check, such as v0.1.1 (empty: the latest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # Download path of the release under test, for the README's commands.
+  RELEASE_PATH: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && format('download/{0}', inputs.tag) || 'latest/download' }}
+
+jobs:
+  unix:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS Apple Silicon, runs-on: macos-latest }
+          - { name: macOS Intel, runs-on: macos-15-intel }
+          - { name: Ubuntu x86-64, runs-on: ubuntu-latest }
+          - { name: Ubuntu ARM64, runs-on: ubuntu-24.04-arm }
+          - { name: Alpine, runs-on: ubuntu-latest, image: "alpine:3.21", deps: "apk add --no-cache curl tar xz" }
+          - { name: Debian 11, runs-on: ubuntu-latest, image: "debian:11", deps: "apt-get update -q && apt-get install -qy curl xz-utils ca-certificates" }
+          - { name: Rocky Linux 8, runs-on: ubuntu-latest, image: "rockylinux:8", deps: "dnf install -qy xz" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runs-on }}
+    container: ${{ matrix.image }}
+    env:
+      FLO_NO_MODIFY_PATH: "1"
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: Installer's requirements
+        if: matrix.deps
+        run: ${{ matrix.deps }}
+      - name: Install (README command)
+        run: |
+          set -e
+          # RUNNER_TEMP is right inside a container too, unlike github.workspace
+          export FLO_INSTALL_DIR="$RUNNER_TEMP/flo-home"
+          curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/florianlebrenn/flo/releases/$RELEASE_PATH/flo-installer.sh" | sh
+      - name: Run
+        run: |
+          set -e
+          flo="$RUNNER_TEMP/flo-home/bin/flo"
+          "$flo" --version
+          "$flo" cv summary
+          "$flo" cv summary --json > summary.json
+          head -c 1 summary.json | grep -q '{'
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    name: Windows x64
+    runs-on: windows-latest
+    env:
+      FLO_NO_MODIFY_PATH: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Install (README command)
+        run: |
+          $env:FLO_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'flo-home'
+          powershell -ExecutionPolicy Bypass -c "irm https://github.com/florianlebrenn/flo/releases/$env:RELEASE_PATH/flo-installer.ps1 | iex"
+      - name: Run
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $flo = Join-Path $env:RUNNER_TEMP 'flo-home\bin\flo.exe'
+          & $flo --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $flo cv summary
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $json = & $flo cv summary --json | ConvertFrom-Json
+          if (-not $json.title) { throw 'no title in the JSON' }
