@@ -52,13 +52,37 @@ gh attestation verify flo-aarch64-apple-darwin.tar.xz --repo florianlebrenn/flo 
 |---|---|
 | `flo cv summary` | The public CV summary, as text |
 | `flo cv summary --json` | The same, as the API's JSON, unchanged |
+| `flo cv full` | The full CV (needs a token), as text; `--json` for the API's JSON |
+| `flo cv experience`, `flo cv skills`, `flo cv projects` | One part of the full CV (needs a token) |
+| `flo login` | Store your token in the system keyring, after checking it works |
+| `flo status` | Is a token set, and does the API accept it? (never shows the token) |
+| `flo logout [--revoke]` | Remove the stored token; `--revoke` also cancels it on the server |
 | `flo --help` | All commands and options |
 
 `--base-url` (or `FLO_BASE_URL`) points `flo` at another server. It must use `https://` (redirects too), except `http://` to `localhost`, `127.0.0.1` or `[::1]`, and it can't contain a user name, a query or a fragment.
 
-Exit status: `0` success, `1` the API couldn't be reached or answered with an error, `2` bad invocation, `3` an answer this version can't read.
+Exit status: `0` success, `1` the API couldn't be reached or answered with an error, `2` bad invocation, `3` an answer this version can't read, `4` a token is needed and missing, or the API refused it.
 
 Text from the server is made inert before it reaches your terminal: control characters and bidirectional overrides show as `�`. With `--json`, a body that contains them raw is refused (status `3`).
+
+## Token
+
+The public summary needs nothing. The full CV needs a personal token, valid 30 days: ask for one at [florianlebrenn.fr](https://florianlebrenn.fr), open the link you receive by e-mail, then "Afficher mon token".
+
+```sh
+flo login                       # paste the token at the hidden prompt
+flo status
+flo cv full
+```
+
+`flo login` stores the token in the system keyring: Keychain on macOS, Credential Manager on Windows. The token is tied to the site it was checked against, and never sent to another `--base-url`. On macOS, after an update of `flo`, the system may ask once to let it read its keychain item: choose "Always Allow".
+
+On Linux, and in CI, set `FLO_TOKEN` instead: `flo` has no Linux keyring support yet, because every Rust client for it currently depends on unmaintained crates. It takes precedence over the keyring, and is only sent to `https://florianlebrenn.fr` or localhost. To keep it in a password manager:
+
+```sh
+FLO_TOKEN="$(op read 'op://Private/flo/token')" flo cv full          # 1Password
+FLO_TOKEN="$(keepassxc-cli show -sa password db.kdbx flo)" flo cv full   # KeePassXC
+```
 
 ## For AI agents
 
