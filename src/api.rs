@@ -99,7 +99,11 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(15)))
             .user_agent(concat!("flo/", env!("CARGO_PKG_VERSION")))
             // A redirect must not leave HTTPS either.
-            .https_only(!base.local);
+            .https_only(!base.local)
+            // The API never redirects. Following one would also drop the token
+            // (ureq strips Authorization on redirects), so a token check could
+            // "pass" on a page that never saw it (security audit run-3).
+            .max_redirects(0);
         if base.local {
             // A local test request stays on this machine, whatever HTTP_PROXY says.
             config = config.proxy(None);
@@ -125,6 +129,10 @@ impl Client {
             request = request.header("Authorization", &format!("Bearer {token}"));
         }
         let mut response = request.call().map_err(map_error)?;
+        // A redirect that wasn't followed (local base): say so, don't parse it.
+        if response.status().is_redirection() {
+            return Err(ApiError::Status(response.status().as_u16()));
+        }
         response
             .body_mut()
             .with_config()

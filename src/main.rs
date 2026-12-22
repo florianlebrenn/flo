@@ -228,24 +228,57 @@ fn cv_summary(client: &Client, json: bool) -> Outcome {
     }
 }
 
+/// Unsafe text in a decoded JSON value: a string or key that, once decoded
+/// (`jq -r`, an agent's JSON parser), would hold a control, bidi or invisible
+/// character. Line breaks and tabs inside a string are ordinary text.
+fn has_unsafe_text(value: &serde_json::Value) -> bool {
+    let bad = |s: &str| {
+        s.chars()
+            .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
+    };
+    match value {
+        serde_json::Value::String(s) => bad(s),
+        serde_json::Value::Array(items) => items.iter().any(has_unsafe_text),
+        serde_json::Value::Object(map) => map.iter().any(|(k, v)| bad(k) || has_unsafe_text(v)),
+        _ => false,
+    }
+}
+
 /// Prints the API's JSON unchanged, so it must not carry characters that drive
-/// a terminal (DEL, C1, CR, bidi overrides: JSON allows them raw).
+/// a terminal (DEL, C1, CR, bidi overrides: JSON allows them raw), nor strings
+/// that would hold such characters once decoded (`"\u001b"`).
 fn print_json(body: &str) -> Outcome {
+    let refused = || {
+        (
+            EXIT_RESPONSE,
+            "unexpected response from the API: control or invisible characters in the JSON"
+                .to_string(),
+        )
+    };
     if body
         .chars()
         .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
     {
-        return Err((
-            EXIT_RESPONSE,
-            "unexpected response from the API: control characters in the JSON".into(),
-        ));
+        return Err(refused());
+    }
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|_| refused())?;
+    if has_unsafe_text(&value) {
+        return Err(refused());
     }
     println!("{}", body.trim_end());
     Ok(())
 }
 
-/// Reads the token without echoing it.
-fn read_token(with_token: bool) -> Result<String, (u8, String)> {
+/// Asks the API with the token; only a JSON answer counts as accepted.
+fn check_token(client: &Client, token: &str) -> Result<(), ApiError> {
+    let body = client.get_with_token(CHECK_PATH, Some(token))?;
+    serde_json::from_str::<serde_json::Value>(&body)
+        .map(|_| ())
+        .map_err(|_| ApiError::Transport("the answer is not the API's JSON".into()))
+}
+
+/// Reads the token without echoing it, saying which site it is for.
+fn read_token(with_token: bool, origin: &str) -> Result<String, (u8, String)> {
     let raw = if with_token {
         let mut input = String::new();
         std::io::stdin()
@@ -260,7 +293,7 @@ fn read_token(with_token: bool) -> Result<String, (u8, String)> {
                 "no terminal to type the token in: pipe it with `flo login --with-token`".into(),
             ));
         }
-        rpassword::prompt_password("Paste your token (hidden): ")
+        rpassword::prompt_password(format!("Paste your token for {origin} (hidden): "))
             .map_err(|e| (EXIT_USAGE, format!("could not read the token: {e}")))?
     };
     token::validate(&raw).map_err(|why| (EXIT_USAGE, why.to_string()))
@@ -270,18 +303,23 @@ fn login(client: &Client, store: &dyn Store, with_token: bool) -> Outcome {
     let origin = &client.base().origin;
     // Fail before asking for the token if there is nowhere to keep it.
     store.get(origin).map_err(|why| (EXIT_API, why))?;
-    let token = read_token(with_token)?;
+    if origin != token::default_origin() {
+        // A leftover FLO_BASE_URL (test or preprod server) would otherwise
+        // receive the token silently (security audit run-3).
+        eprintln!(
+            "flo: note: this token is for {origin}, not {}",
+            token::default_origin()
+        );
+    }
+    let token = read_token(with_token, origin)?;
     // Store only a token the API accepts.
-    client
-        .get_with_token(CHECK_PATH, Some(&token))
-        .map_err(|e| match e {
-            ApiError::Status(401) => (
-                EXIT_AUTH,
-                "the API refused this token (invalid, expired or revoked); nothing was stored"
-                    .into(),
-            ),
-            other => (EXIT_API, other.to_string()),
-        })?;
+    check_token(client, &token).map_err(|e| match e {
+        ApiError::Status(401) => (
+            EXIT_AUTH,
+            "the API refused this token (invalid, expired or revoked); nothing was stored".into(),
+        ),
+        other => (EXIT_API, other.to_string()),
+    })?;
     store.set(origin, &token).map_err(|why| (EXIT_API, why))?;
     println!("Logged in to {origin}: token checked and stored in the system keyring.");
     if env_token().is_some_and(|t| !t.trim().is_empty()) {
@@ -334,8 +372,8 @@ fn status(client: &Client, store: &dyn Store) -> Outcome {
         Source::Env => "FLO_TOKEN",
         Source::Keyring => "system keyring",
     };
-    match client.get_with_token(CHECK_PATH, Some(&token)) {
-        Ok(_) => {
+    match check_token(client, &token) {
+        Ok(()) => {
             println!("Token:  accepted (from {from})");
             Ok(())
         }
@@ -389,7 +427,23 @@ fn renew(client: &Client, email: &str) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::plausible_email;
+    use super::{has_unsafe_text, plausible_email};
+
+    #[test]
+    fn json_refused_when_a_decoded_string_hides_control_or_invisible_text() {
+        let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert!(!has_unsafe_text(&parse(
+            r#"{"a": "line\nbreak\ttab", "b": [1, "x"]}"#
+        )));
+        assert!(has_unsafe_text(&parse(r#"{"a": "esc\u001b[2J"}"#)));
+        assert!(has_unsafe_text(&parse(
+            r#"{"a": ["ok", "zero\u200bwidth"]}"#
+        )));
+        assert!(has_unsafe_text(&parse(r#"{"key\u202e": "v"}"#)));
+        assert!(has_unsafe_text(&parse(
+            r#"{"a": {"b": "tag\udb40\udc41"}}"#
+        )));
+    }
 
     #[test]
     fn email_shape() {
