@@ -99,12 +99,14 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(15)))
             .user_agent(concat!("flo/", env!("CARGO_PKG_VERSION")))
             // A redirect must not leave HTTPS either.
-            .https_only(!base.local);
+            .https_only(!base.local)
+            // The API never redirects. Following one would also drop the token
+            // (ureq strips Authorization on redirects), so a token check could
+            // "pass" on a page that never saw it (security audit run-3).
+            .max_redirects(0);
         if base.local {
-            // A local test request stays on this machine, whatever HTTP_PROXY says,
-            // and whatever a redirect from the local server says (plain HTTP is
-            // only allowed because the host is local).
-            config = config.proxy(None).max_redirects(0);
+            // A local test request stays on this machine, whatever HTTP_PROXY says.
+            config = config.proxy(None);
         }
         let agent: Agent = config.build().into();
         Ok(Client { agent, base })

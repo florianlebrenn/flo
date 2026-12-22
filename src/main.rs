@@ -269,8 +269,16 @@ fn print_json(body: &str) -> Outcome {
     Ok(())
 }
 
-/// Reads the token without echoing it.
-fn read_token(with_token: bool) -> Result<String, (u8, String)> {
+/// Asks the API with the token; only a JSON answer counts as accepted.
+fn check_token(client: &Client, token: &str) -> Result<(), ApiError> {
+    let body = client.get_with_token(CHECK_PATH, Some(token))?;
+    serde_json::from_str::<serde_json::Value>(&body)
+        .map(|_| ())
+        .map_err(|_| ApiError::Transport("the answer is not the API's JSON".into()))
+}
+
+/// Reads the token without echoing it, saying which site it is for.
+fn read_token(with_token: bool, origin: &str) -> Result<String, (u8, String)> {
     let raw = if with_token {
         let mut input = String::new();
         std::io::stdin()
@@ -285,7 +293,7 @@ fn read_token(with_token: bool) -> Result<String, (u8, String)> {
                 "no terminal to type the token in: pipe it with `flo login --with-token`".into(),
             ));
         }
-        rpassword::prompt_password("Paste your token (hidden): ")
+        rpassword::prompt_password(format!("Paste your token for {origin} (hidden): "))
             .map_err(|e| (EXIT_USAGE, format!("could not read the token: {e}")))?
     };
     token::validate(&raw).map_err(|why| (EXIT_USAGE, why.to_string()))
@@ -295,18 +303,23 @@ fn login(client: &Client, store: &dyn Store, with_token: bool) -> Outcome {
     let origin = &client.base().origin;
     // Fail before asking for the token if there is nowhere to keep it.
     store.get(origin).map_err(|why| (EXIT_API, why))?;
-    let token = read_token(with_token)?;
+    if origin != token::default_origin() {
+        // A leftover FLO_BASE_URL (test or preprod server) would otherwise
+        // receive the token silently (security audit run-3).
+        eprintln!(
+            "flo: note: this token is for {origin}, not {}",
+            token::default_origin()
+        );
+    }
+    let token = read_token(with_token, origin)?;
     // Store only a token the API accepts.
-    client
-        .get_with_token(CHECK_PATH, Some(&token))
-        .map_err(|e| match e {
-            ApiError::Status(401) => (
-                EXIT_AUTH,
-                "the API refused this token (invalid, expired or revoked); nothing was stored"
-                    .into(),
-            ),
-            other => (EXIT_API, other.to_string()),
-        })?;
+    check_token(client, &token).map_err(|e| match e {
+        ApiError::Status(401) => (
+            EXIT_AUTH,
+            "the API refused this token (invalid, expired or revoked); nothing was stored".into(),
+        ),
+        other => (EXIT_API, other.to_string()),
+    })?;
     store.set(origin, &token).map_err(|why| (EXIT_API, why))?;
     println!("Logged in to {origin}: token checked and stored in the system keyring.");
     if env_token().is_some_and(|t| !t.trim().is_empty()) {
@@ -359,8 +372,8 @@ fn status(client: &Client, store: &dyn Store) -> Outcome {
         Source::Env => "FLO_TOKEN",
         Source::Keyring => "system keyring",
     };
-    match client.get_with_token(CHECK_PATH, Some(&token)) {
-        Ok(_) => {
+    match check_token(client, &token) {
+        Ok(()) => {
             println!("Token:  accepted (from {from})");
             Ok(())
         }
