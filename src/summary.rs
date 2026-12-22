@@ -55,8 +55,26 @@ pub fn terminal_safe(text: &str) -> String {
 }
 
 /// Characters that can drive a terminal or reorder what it shows.
+///
+/// Besides controls and bidi overrides, this covers invisible format characters
+/// (zero-width, direction marks, line/paragraph separators, BOM, Unicode tags):
+/// a person reading the terminal doesn't see them, an AI agent reading the
+/// output does, so they could carry hidden text ("ASCII smuggling").
 pub fn is_unsafe_char(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
 }
 
 /// Category keys as the API sends them, with a readable label.
@@ -212,6 +230,26 @@ mod tests {
         );
         // Same length in, same length out: the underline still fits the title.
         assert!(text.contains(&format!("\n{}\n", "=".repeat(13))));
+    }
+
+    /// Security audit run-2: invisible characters are made visible too.
+    #[test]
+    fn neutralizes_invisible_characters() {
+        for c in [
+            '\u{200B}',
+            '\u{200E}',
+            '\u{2028}',
+            '\u{2060}',
+            '\u{FEFF}',
+            '\u{E0041}',
+            '\u{061C}',
+        ] {
+            assert!(is_unsafe_char(c), "{:?}", c);
+            assert_eq!(terminal_safe(&format!("a{c}b")), "a\u{FFFD}b");
+        }
+        for c in ['a', 'é', '€', '中', '🙂', ' '] {
+            assert!(!is_unsafe_char(c), "{:?}", c);
+        }
     }
 
     #[test]

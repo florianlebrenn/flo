@@ -228,17 +228,42 @@ fn cv_summary(client: &Client, json: bool) -> Outcome {
     }
 }
 
+/// Unsafe text in a decoded JSON value: a string or key that, once decoded
+/// (`jq -r`, an agent's JSON parser), would hold a control, bidi or invisible
+/// character. Line breaks and tabs inside a string are ordinary text.
+fn has_unsafe_text(value: &serde_json::Value) -> bool {
+    let bad = |s: &str| {
+        s.chars()
+            .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
+    };
+    match value {
+        serde_json::Value::String(s) => bad(s),
+        serde_json::Value::Array(items) => items.iter().any(has_unsafe_text),
+        serde_json::Value::Object(map) => map.iter().any(|(k, v)| bad(k) || has_unsafe_text(v)),
+        _ => false,
+    }
+}
+
 /// Prints the API's JSON unchanged, so it must not carry characters that drive
-/// a terminal (DEL, C1, CR, bidi overrides: JSON allows them raw).
+/// a terminal (DEL, C1, CR, bidi overrides: JSON allows them raw), nor strings
+/// that would hold such characters once decoded (`"\u001b"`).
 fn print_json(body: &str) -> Outcome {
+    let refused = || {
+        (
+            EXIT_RESPONSE,
+            "unexpected response from the API: control or invisible characters in the JSON"
+                .to_string(),
+        )
+    };
     if body
         .chars()
         .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
     {
-        return Err((
-            EXIT_RESPONSE,
-            "unexpected response from the API: control characters in the JSON".into(),
-        ));
+        return Err(refused());
+    }
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|_| refused())?;
+    if has_unsafe_text(&value) {
+        return Err(refused());
     }
     println!("{}", body.trim_end());
     Ok(())
@@ -389,7 +414,23 @@ fn renew(client: &Client, email: &str) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::plausible_email;
+    use super::{has_unsafe_text, plausible_email};
+
+    #[test]
+    fn json_refused_when_a_decoded_string_hides_control_or_invisible_text() {
+        let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert!(!has_unsafe_text(&parse(
+            r#"{"a": "line\nbreak\ttab", "b": [1, "x"]}"#
+        )));
+        assert!(has_unsafe_text(&parse(r#"{"a": "esc\u001b[2J"}"#)));
+        assert!(has_unsafe_text(&parse(
+            r#"{"a": ["ok", "zero\u200bwidth"]}"#
+        )));
+        assert!(has_unsafe_text(&parse(r#"{"key\u202e": "v"}"#)));
+        assert!(has_unsafe_text(&parse(
+            r#"{"a": {"b": "tag\udb40\udc41"}}"#
+        )));
+    }
 
     #[test]
     fn email_shape() {

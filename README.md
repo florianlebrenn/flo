@@ -50,8 +50,10 @@ Each release lists SHA-256 checksums, and each archive has a build attestation f
 ```sh
 gh attestation verify flo-aarch64-apple-darwin.tar.xz --repo florianlebrenn/flo \
   --signer-workflow florianlebrenn/flo/.github/workflows/release.yml \
-  --source-ref refs/tags/v0.1.1
+  --source-ref refs/tags/<tag>
 ```
+
+Replace `<tag>` with the release you downloaded, such as `v0.2.2`. Keep both `--signer-workflow` and `--source-ref`: without them, the check would also accept an attestation made by another workflow or from another branch.
 
 ## Usage
 

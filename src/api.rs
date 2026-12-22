@@ -101,8 +101,10 @@ impl Client {
             // A redirect must not leave HTTPS either.
             .https_only(!base.local);
         if base.local {
-            // A local test request stays on this machine, whatever HTTP_PROXY says.
-            config = config.proxy(None);
+            // A local test request stays on this machine, whatever HTTP_PROXY says,
+            // and whatever a redirect from the local server says (plain HTTP is
+            // only allowed because the host is local).
+            config = config.proxy(None).max_redirects(0);
         }
         let agent: Agent = config.build().into();
         Ok(Client { agent, base })
@@ -125,6 +127,10 @@ impl Client {
             request = request.header("Authorization", &format!("Bearer {token}"));
         }
         let mut response = request.call().map_err(map_error)?;
+        // A redirect that wasn't followed (local base): say so, don't parse it.
+        if response.status().is_redirection() {
+            return Err(ApiError::Status(response.status().as_u16()));
+        }
         response
             .body_mut()
             .with_config()
