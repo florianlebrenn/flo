@@ -12,7 +12,13 @@ Experience:   10+ years
 
 ## Install
 
-macOS and Linux:
+With [Homebrew](https://brew.sh) (macOS and Linux):
+
+```sh
+brew install florianlebrenn/tap/flo
+```
+
+macOS and Linux, without Homebrew:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/florianlebrenn/flo/releases/latest/download/flo-installer.sh | sh
