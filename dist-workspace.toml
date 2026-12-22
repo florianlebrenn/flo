@@ -23,3 +23,9 @@ github-attestations = true
 "actions/upload-artifact" = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"  # v7
 "actions/download-artifact" = "9000827ccba6bdab643e8b6fd33ac0654aef8333"  # v8
 "actions/attest" = "1e69f48acb82d1966a394da916b4c1698aa569d6"  # v4
+
+# GitHub's macOS ARM runners are often out of capacity (two v0.1.2 release
+# attempts cancelled on 2026-12-22). The Intel runners cross-compile for
+# Apple Silicon; Install check still runs the binary on a real ARM Mac.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15-intel"
