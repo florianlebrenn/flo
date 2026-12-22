@@ -65,7 +65,7 @@ FLO_BASE_URL=http://localhost:8000 cargo run -- cv summary   # against a local A
 
 `src/summary.rs` parses and renders the response and has no I/O. `src/api.rs` does the HTTP. `tests/fixtures/cv_summary.json` is a copy of a real response.
 
-Releases are built by [dist](https://github.com/axodotdev/cargo-dist): bump the version in `Cargo.toml`, merge, then push a tag such as `v0.1.1`. The *Install check* workflow then installs the release with the commands above on macOS, Linux (Ubuntu, Alpine, Debian 11, Rocky Linux 8) and Windows, and runs it.
+Releases are built by [dist](https://github.com/axodotdev/cargo-dist): bump the version in `Cargo.toml`, merge, then push a tag such as `v0.1.1`. The *Install check* workflow then installs the release with the commands above on macOS, Linux (Ubuntu, Ubuntu 20.04, Alpine, Rocky Linux 8) and Windows, and runs it.
 
 ## License
 
