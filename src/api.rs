@@ -3,11 +3,15 @@
 use std::time::Duration;
 
 use ureq::Agent;
+use ureq::http::Uri;
 
 pub const DEFAULT_BASE_URL: &str = "https://florianlebrenn.fr";
 
 /// Largest body accepted, far above the few kilobytes the API sends.
 const MAX_BODY: u64 = 1024 * 1024;
+
+/// Hosts that may be reached over plain HTTP, for local testing.
+const LOCAL_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
 #[derive(Debug)]
 pub enum ApiError {
@@ -24,7 +28,8 @@ impl std::fmt::Display for ApiError {
         match self {
             ApiError::BadBaseUrl(url) => write!(
                 f,
-                "refusing base URL {url:?}: use https://, or http:// only for localhost"
+                "refusing base URL {url:?}: use https://host, or http:// only for localhost, \
+                 with no user, query or fragment"
             ),
             ApiError::Status(429) => write!(
                 f,
@@ -36,19 +41,42 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+/// A base URL that passed [`check_base_url`].
+#[derive(Debug, PartialEq)]
+pub struct BaseUrl {
+    /// Without a trailing slash, ready for a path to be appended.
+    pub url: String,
+    /// Plain HTTP to this machine: the only case allowed without TLS.
+    pub local: bool,
+}
+
 /// HTTPS only, except plain HTTP to this machine for local testing.
-pub fn check_base_url(url: &str) -> Result<String, ApiError> {
+///
+/// The decision is made on the URL as ureq's own parser reads it, so the
+/// host checked here is the host ureq connects to.
+pub fn check_base_url(url: &str) -> Result<BaseUrl, ApiError> {
     let url = url.trim_end_matches('/');
-    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
-        .iter()
-        .any(|p| {
-            url == *p || url.starts_with(&format!("{p}:")) || url.starts_with(&format!("{p}/"))
-        });
-    if url.starts_with("https://") && url.len() > "https://".len() || local {
-        Ok(url.to_string())
-    } else {
-        Err(ApiError::BadBaseUrl(url.to_string()))
+    let bad = || ApiError::BadBaseUrl(url.to_string());
+    // `#` never reaches the parser's authority check, so refuse it first.
+    if url.contains('#') {
+        return Err(bad());
     }
+    let uri: Uri = url.parse().map_err(|_| bad())?;
+    let authority = uri.authority().ok_or_else(bad)?;
+    // A user part (`http://localhost:1@remote`) would hide the real host.
+    if authority.as_str().contains('@') || uri.query().is_some() {
+        return Err(bad());
+    }
+    let host = authority.host();
+    let local = match uri.scheme_str() {
+        Some("https") if !host.is_empty() => false,
+        Some("http") if LOCAL_HOSTS.contains(&host) => true,
+        _ => return Err(bad()),
+    };
+    Ok(BaseUrl {
+        url: url.to_string(),
+        local,
+    })
 }
 
 pub struct Client {
@@ -58,13 +86,21 @@ pub struct Client {
 
 impl Client {
     pub fn new(base_url: &str) -> Result<Self, ApiError> {
-        let base_url = check_base_url(base_url)?;
-        let agent: Agent = Agent::config_builder()
+        let base = check_base_url(base_url)?;
+        let mut config = Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .user_agent(concat!("flo/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
-        Ok(Client { agent, base_url })
+            // A redirect must not leave HTTPS either.
+            .https_only(!base.local);
+        if base.local {
+            // A local test request stays on this machine, whatever HTTP_PROXY says.
+            config = config.proxy(None);
+        }
+        let agent: Agent = config.build().into();
+        Ok(Client {
+            agent,
+            base_url: base.url,
+        })
     }
 
     /// GET a path and return the body as text.
@@ -90,25 +126,64 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use super::check_base_url;
+    use super::{BaseUrl, check_base_url};
+
+    fn ok(url: &str, local: bool) -> BaseUrl {
+        BaseUrl {
+            url: url.to_string(),
+            local,
+        }
+    }
 
     #[test]
     fn accepts_https_and_local_http() {
         assert_eq!(
             check_base_url("https://florianlebrenn.fr/").unwrap(),
-            "https://florianlebrenn.fr"
+            ok("https://florianlebrenn.fr", false)
         );
-        assert!(check_base_url("http://localhost:8000").is_ok());
-        assert!(check_base_url("http://127.0.0.1").is_ok());
-        assert!(check_base_url("http://[::1]:8000").is_ok());
+        assert_eq!(
+            check_base_url("https://example.org:8443/api").unwrap(),
+            ok("https://example.org:8443/api", false)
+        );
+        assert_eq!(
+            check_base_url("http://localhost:8000").unwrap(),
+            ok("http://localhost:8000", true)
+        );
+        assert_eq!(
+            check_base_url("http://127.0.0.1").unwrap(),
+            ok("http://127.0.0.1", true)
+        );
+        assert_eq!(
+            check_base_url("http://[::1]:8000").unwrap(),
+            ok("http://[::1]:8000", true)
+        );
     }
 
     #[test]
     fn refuses_plain_http_and_lookalikes() {
         assert!(check_base_url("http://florianlebrenn.fr").is_err());
         assert!(check_base_url("http://localhost.evil.example").is_err());
+        assert!(check_base_url("http://127.0.0.1.evil.example").is_err());
         assert!(check_base_url("ftp://localhost").is_err());
         assert!(check_base_url("https://").is_err());
+        assert!(check_base_url("https://:443").is_err());
         assert!(check_base_url("").is_err());
+    }
+
+    /// Security audit run-1: the text before `@` is a user name, so the
+    /// host of `http://localhost:8000@evil.example` is `evil.example`.
+    #[test]
+    fn refuses_a_user_part_that_hides_the_host() {
+        assert!(check_base_url("http://localhost:8000@evil.example").is_err());
+        assert!(check_base_url("http://127.0.0.1:1@evil.example").is_err());
+        assert!(check_base_url("http://[::1]:1@evil.example").is_err());
+        assert!(check_base_url("https://user@florianlebrenn.fr").is_err());
+    }
+
+    #[test]
+    fn refuses_query_and_fragment() {
+        assert!(check_base_url("https://florianlebrenn.fr/?x=").is_err());
+        assert!(check_base_url("https://florianlebrenn.fr#").is_err());
+        assert!(check_base_url("http://localhost:8000/#x").is_err());
     }
 }

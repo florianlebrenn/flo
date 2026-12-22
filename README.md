@@ -35,7 +35,9 @@ From source, with Rust 1.85 or later: `cargo install --locked --git https://gith
 Each release lists SHA-256 checksums, and each archive has a build attestation from GitHub Actions. With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify flo-aarch64-apple-darwin.tar.xz --repo florianlebrenn/flo
+gh attestation verify flo-aarch64-apple-darwin.tar.xz --repo florianlebrenn/flo \
+  --signer-workflow florianlebrenn/flo/.github/workflows/release.yml \
+  --source-ref refs/tags/v0.1.1
 ```
 
 ## Usage
@@ -46,9 +48,11 @@ gh attestation verify flo-aarch64-apple-darwin.tar.xz --repo florianlebrenn/flo
 | `flo cv summary --json` | The same, as the API's JSON, unchanged |
 | `flo --help` | All commands and options |
 
-`--base-url` (or `FLO_BASE_URL`) points `flo` at another server. It must use `https://`, except for `localhost`.
+`--base-url` (or `FLO_BASE_URL`) points `flo` at another server. It must use `https://` (redirects too), except `http://` to `localhost`, `127.0.0.1` or `[::1]`, and it can't contain a user name, a query or a fragment.
 
 Exit status: `0` success, `1` the API couldn't be reached or answered with an error, `2` bad invocation, `3` an answer this version can't read.
+
+Text from the server is made inert before it reaches your terminal: control characters and bidirectional overrides show as `�`. With `--json`, a body that contains them raw is refused (status `3`).
 
 ## For AI agents
 
