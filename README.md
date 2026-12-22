@@ -77,7 +77,7 @@ Text from the server is made inert before it reaches your terminal: control char
 
 ## Token
 
-The public summary needs nothing. The full CV needs a personal token, valid 30 days: ask for one at [florianlebrenn.fr](https://florianlebrenn.fr), open the link you receive by e-mail, then "Afficher mon token".
+The public summary needs nothing. The full CV needs a personal token, valid 30 days: [ask for one here](https://florianlebrenn.fr/token.html?src=flo&utm_campaign=flo-cli&utm_term=readme), open the link you receive by e-mail, then "Afficher mon token".
 
 ```sh
 flo login                       # paste the token at the hidden prompt

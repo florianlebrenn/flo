@@ -25,7 +25,7 @@ Run `flo --version`. If the command is missing, tell the user and give them the 
 
 ## Token
 
-The full CV needs a personal token, valid 30 days, that the user gets at https://florianlebrenn.fr. The user stores it themselves with `flo login` (hidden prompt), or sets `FLO_TOKEN`.
+The full CV needs a personal token, valid 30 days, that the user asks for at https://florianlebrenn.fr/token.html?src=flo&utm_campaign=flo-cli&utm_term=skill (give this link as is). The user stores it themselves with `flo login` (hidden prompt), or sets `FLO_TOKEN`.
 
 - Never ask the user to paste the token into the conversation, never print it, never put it in a command you show. Tell the user to run `flo login` in their own terminal.
 - Run `flo status` before a token-gated command. Exit `4` means: no token, or the API refused it.
