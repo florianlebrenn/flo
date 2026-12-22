@@ -1,10 +1,10 @@
 [package]
 name = "flo"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
-description = "Command-line client for Florian LE BRENN's public portfolio API (florianlebrenn.fr)"
+description = "Command-line client for Florian LE BRENN's portfolio API (florianlebrenn.fr)"
 repository = "https://github.com/florianlebrenn/flo"
 homepage = "https://florianlebrenn.fr"
 readme = "README.md"
@@ -12,9 +12,16 @@ publish = false
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive", "env"] }
+rpassword = "7.5.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 ureq = "3.6.0"
+
+# System keyring on macOS and Windows only. On Linux, every pure-Rust Secret
+# Service client goes through zbus, whose zvariant/zbus_names crates are
+# unmaintained (RUSTSEC-2026-0370..0372); Linux uses FLO_TOKEN instead.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }
 
 [profile.release]
 strip = true

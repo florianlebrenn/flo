@@ -1,11 +1,17 @@
 //! flo: command-line client for https://florianlebrenn.fr.
 
 mod api;
+mod render;
 mod summary;
+mod token;
 
+use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+
+use api::{ApiError, Client};
+use token::{Source, Store};
 
 /// Exit status when the API can't be reached or answers with an error.
 const EXIT_API: u8 = 1;
@@ -13,12 +19,20 @@ const EXIT_API: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 /// Exit status when the API answers with something this version can't read.
 const EXIT_RESPONSE: u8 = 3;
+/// Exit status when a token is needed and missing, or refused by the API.
+const EXIT_AUTH: u8 = 4;
+
+/// A token-gated route used to check that a token works; small, and it
+/// changes nothing on the server.
+const CHECK_PATH: &str = "/cv/skills";
 
 #[derive(Parser)]
 #[command(
     name = "flo",
     version,
-    about = "Query Florian LE BRENN's public portfolio API"
+    about = "Query Florian LE BRENN's portfolio API",
+    after_help = "Token: `flo login` stores it in the system keyring. FLO_TOKEN, when set, \
+                  is used instead, and is only sent to https://florianlebrenn.fr or localhost."
 )]
 struct Cli {
     /// API base URL (https://, or http:// for localhost only)
@@ -36,6 +50,26 @@ enum Command {
         #[command(subcommand)]
         command: CvCommand,
     },
+    /// Store an API token in the system keyring, after checking it works
+    ///
+    /// Get a token at https://florianlebrenn.fr (e-mail link, then "Afficher
+    /// mon token"). The keyring is the Keychain on macOS and the Credential
+    /// Manager on Windows. On Linux, set FLO_TOKEN instead, for example from a
+    /// password manager:
+    /// FLO_TOKEN="$(op read 'op://Private/flo/token')" flo cv full
+    Login {
+        /// Read the token from standard input instead of a hidden prompt
+        #[arg(long)]
+        with_token: bool,
+    },
+    /// Remove the stored token from the system keyring
+    Logout {
+        /// Also revoke the token on the server, so it stops working everywhere
+        #[arg(long)]
+        revoke: bool,
+    },
+    /// Show whether a token is set and still accepted (never shows the token)
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -46,7 +80,33 @@ enum CvCommand {
         #[arg(long)]
         json: bool,
     },
+    /// The full CV (needs a token)
+    Full {
+        /// Print the API's JSON unchanged
+        #[arg(long)]
+        json: bool,
+    },
+    /// Work experience (needs a token)
+    Experience {
+        /// Print the API's JSON unchanged
+        #[arg(long)]
+        json: bool,
+    },
+    /// Detailed skills (needs a token)
+    Skills {
+        /// Print the API's JSON unchanged
+        #[arg(long)]
+        json: bool,
+    },
+    /// Projects (needs a token)
+    Projects {
+        /// Print the API's JSON unchanged
+        #[arg(long)]
+        json: bool,
+    },
 }
+
+type Outcome = Result<(), (u8, String)>;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -60,34 +120,204 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<(), (u8, String)> {
-    let client = api::Client::new(&cli.base_url).map_err(|e| (EXIT_USAGE, e.to_string()))?;
+fn env_token() -> Option<String> {
+    std::env::var("FLO_TOKEN").ok()
+}
+
+fn run(cli: Cli) -> Outcome {
+    let client = Client::new(&cli.base_url).map_err(|e| (EXIT_USAGE, e.to_string()))?;
+    let store = token::Keyring;
     match cli.command {
-        Command::Cv {
-            command: CvCommand::Summary { json },
-        } => {
-            let body = client
-                .get("/cv/summary")
-                .map_err(|e| (EXIT_API, e.to_string()))?;
-            // Parse even for --json, so a proxy's HTML page never passes for an answer.
-            let parsed = summary::parse(&body).map_err(|e| (EXIT_RESPONSE, e.to_string()))?;
-            if json {
-                // The JSON is printed unchanged, so it must not carry characters
-                // that drive a terminal (DEL, C1, CR, bidi overrides: JSON allows them).
-                if body
-                    .chars()
-                    .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
-                {
-                    return Err((
-                        EXIT_RESPONSE,
-                        "unexpected response from the API: control characters in the JSON".into(),
-                    ));
-                }
-                println!("{}", body.trim_end());
-            } else {
-                print!("{}", summary::render(&parsed));
-            }
+        Command::Cv { command } => cv(&client, &store, command),
+        Command::Login { with_token } => login(&client, &store, with_token),
+        Command::Logout { revoke } => logout(&client, &store, revoke),
+        Command::Status => status(&client, &store),
+    }
+}
+
+/// API errors on a token-gated route: a refused token gets its own status.
+fn auth_error(e: ApiError) -> (u8, String) {
+    match e {
+        ApiError::Status(401) => (
+            EXIT_AUTH,
+            "the API refused the token (invalid, expired or revoked): run `flo login` with a new one"
+                .into(),
+        ),
+        other => (EXIT_API, other.to_string()),
+    }
+}
+
+/// The token for this base URL, or an error telling how to get one.
+fn require_token(client: &Client, store: &dyn Store) -> Result<String, (u8, String)> {
+    let base = client.base();
+    match token::resolve(base, env_token(), store) {
+        Ok(Some((token, _))) => Ok(token),
+        Ok(None) => Err((
+            EXIT_AUTH,
+            format!(
+                "no token for {}: run `flo login`, or set FLO_TOKEN (get a token at {})",
+                base.origin,
+                token::default_origin()
+            ),
+        )),
+        Err(why) => Err((EXIT_AUTH, why)),
+    }
+}
+
+fn cv(client: &Client, store: &dyn Store, command: CvCommand) -> Outcome {
+    let (path, json) = match command {
+        CvCommand::Summary { json } => return cv_summary(client, json),
+        CvCommand::Full { json } => ("/cv", json),
+        CvCommand::Experience { json } => ("/cv/experience", json),
+        CvCommand::Skills { json } => ("/cv/skills", json),
+        CvCommand::Projects { json } => ("/cv/projects", json),
+    };
+    let token = require_token(client, store)?;
+    let body = client
+        .get_with_token(path, Some(&token))
+        .map_err(auth_error)?;
+    let value: serde_json::Value = serde_json::from_str(&body).map_err(|e| {
+        (
+            EXIT_RESPONSE,
+            format!("unexpected response from the API: {e}"),
+        )
+    })?;
+    if json {
+        print_json(&body)
+    } else {
+        print!("{}", render::render(&value));
+        Ok(())
+    }
+}
+
+fn cv_summary(client: &Client, json: bool) -> Outcome {
+    let body = client
+        .get("/cv/summary")
+        .map_err(|e| (EXIT_API, e.to_string()))?;
+    // Parse even for --json, so a proxy's HTML page never passes for an answer.
+    let parsed = summary::parse(&body).map_err(|e| (EXIT_RESPONSE, e.to_string()))?;
+    if json {
+        print_json(&body)
+    } else {
+        print!("{}", summary::render(&parsed));
+        Ok(())
+    }
+}
+
+/// Prints the API's JSON unchanged, so it must not carry characters that drive
+/// a terminal (DEL, C1, CR, bidi overrides: JSON allows them raw).
+fn print_json(body: &str) -> Outcome {
+    if body
+        .chars()
+        .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
+    {
+        return Err((
+            EXIT_RESPONSE,
+            "unexpected response from the API: control characters in the JSON".into(),
+        ));
+    }
+    println!("{}", body.trim_end());
+    Ok(())
+}
+
+/// Reads the token without echoing it.
+fn read_token(with_token: bool) -> Result<String, (u8, String)> {
+    let raw = if with_token {
+        let mut input = String::new();
+        std::io::stdin()
+            .take(4096)
+            .read_to_string(&mut input)
+            .map_err(|e| (EXIT_USAGE, format!("could not read the token: {e}")))?;
+        input
+    } else {
+        if !std::io::stdin().is_terminal() {
+            return Err((
+                EXIT_USAGE,
+                "no terminal to type the token in: pipe it with `flo login --with-token`".into(),
+            ));
         }
+        rpassword::prompt_password("Paste your token (hidden): ")
+            .map_err(|e| (EXIT_USAGE, format!("could not read the token: {e}")))?
+    };
+    token::validate(&raw).map_err(|why| (EXIT_USAGE, why.to_string()))
+}
+
+fn login(client: &Client, store: &dyn Store, with_token: bool) -> Outcome {
+    let origin = &client.base().origin;
+    // Fail before asking for the token if there is nowhere to keep it.
+    store.get(origin).map_err(|why| (EXIT_API, why))?;
+    let token = read_token(with_token)?;
+    // Store only a token the API accepts.
+    client
+        .get_with_token(CHECK_PATH, Some(&token))
+        .map_err(|e| match e {
+            ApiError::Status(401) => (
+                EXIT_AUTH,
+                "the API refused this token (invalid, expired or revoked); nothing was stored"
+                    .into(),
+            ),
+            other => (EXIT_API, other.to_string()),
+        })?;
+    store.set(origin, &token).map_err(|why| (EXIT_API, why))?;
+    println!("Logged in to {origin}: token checked and stored in the system keyring.");
+    if env_token().is_some_and(|t| !t.trim().is_empty()) {
+        eprintln!("flo: note: FLO_TOKEN is set, and is used instead of the stored token");
     }
     Ok(())
+}
+
+fn logout(client: &Client, store: &dyn Store, revoke: bool) -> Outcome {
+    let origin = client.base().origin.clone();
+    let stored = store.get(&origin).map_err(|why| (EXIT_API, why))?;
+    match (&stored, revoke) {
+        (Some(token), true) => match client.post_with_token("/token/revoke", token) {
+            Ok(()) => println!("Token revoked on the server."),
+            // Already unusable: nothing left to revoke.
+            Err(ApiError::Status(401)) => println!("The server no longer accepted this token."),
+            Err(e) => {
+                return Err((
+                    EXIT_API,
+                    format!("could not revoke the token ({e}); it is still stored"),
+                ));
+            }
+        },
+        (None, true) => println!("No stored token to revoke for {origin}."),
+        _ => {}
+    }
+    if store.delete(&origin).map_err(|why| (EXIT_API, why))? {
+        println!("Logged out of {origin}: token removed from the system keyring.");
+    } else if stored.is_none() && !revoke {
+        println!("No stored token for {origin}.");
+    }
+    if env_token().is_some_and(|t| !t.trim().is_empty()) {
+        eprintln!("flo: note: FLO_TOKEN is still set in your environment");
+    }
+    Ok(())
+}
+
+fn status(client: &Client, store: &dyn Store) -> Outcome {
+    let base = client.base();
+    println!("API:    {}", base.url);
+    let (token, source) = match token::resolve(base, env_token(), store) {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            println!("Token:  none (run `flo login`)");
+            return Err((EXIT_AUTH, "not logged in".into()));
+        }
+        Err(why) => return Err((EXIT_AUTH, why)),
+    };
+    let from = match source {
+        Source::Env => "FLO_TOKEN",
+        Source::Keyring => "system keyring",
+    };
+    match client.get_with_token(CHECK_PATH, Some(&token)) {
+        Ok(_) => {
+            println!("Token:  accepted (from {from})");
+            Ok(())
+        }
+        Err(e) => {
+            println!("Token:  not accepted (from {from})");
+            Err(auth_error(e))
+        }
+    }
 }

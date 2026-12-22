@@ -48,6 +48,8 @@ pub struct BaseUrl {
     pub url: String,
     /// Plain HTTP to this machine: the only case allowed without TLS.
     pub local: bool,
+    /// `scheme://host[:port]`: the site a stored token belongs to.
+    pub origin: String,
 }
 
 /// HTTPS only, except plain HTTP to this machine for local testing.
@@ -73,15 +75,21 @@ pub fn check_base_url(url: &str) -> Result<BaseUrl, ApiError> {
         Some("http") if LOCAL_HOSTS.contains(&host) => true,
         _ => return Err(bad()),
     };
+    let origin = format!(
+        "{}://{}",
+        uri.scheme_str().unwrap_or_default(),
+        authority.as_str()
+    );
     Ok(BaseUrl {
         url: url.to_string(),
         local,
+        origin,
     })
 }
 
 pub struct Client {
     agent: Agent,
-    base_url: String,
+    base: BaseUrl,
 }
 
 impl Client {
@@ -97,30 +105,50 @@ impl Client {
             config = config.proxy(None);
         }
         let agent: Agent = config.build().into();
-        Ok(Client {
-            agent,
-            base_url: base.url,
-        })
+        Ok(Client { agent, base })
+    }
+
+    pub fn base(&self) -> &BaseUrl {
+        &self.base
     }
 
     /// GET a path and return the body as text.
     pub fn get(&self, path: &str) -> Result<String, ApiError> {
-        let url = format!("{}{}", self.base_url, path);
-        let mut response = self
-            .agent
-            .get(&url)
-            .header("Accept", "application/json")
-            .call()
-            .map_err(|e| match e {
-                ureq::Error::StatusCode(code) => ApiError::Status(code),
-                other => ApiError::Transport(other.to_string()),
-            })?;
+        self.get_with_token(path, None)
+    }
+
+    /// GET a path, sending the token as a Bearer credential when given.
+    pub fn get_with_token(&self, path: &str, token: Option<&str>) -> Result<String, ApiError> {
+        let url = format!("{}{}", self.base.url, path);
+        let mut request = self.agent.get(&url).header("Accept", "application/json");
+        if let Some(token) = token {
+            request = request.header("Authorization", &format!("Bearer {token}"));
+        }
+        let mut response = request.call().map_err(map_error)?;
         response
             .body_mut()
             .with_config()
             .limit(MAX_BODY)
             .read_to_string()
             .map_err(|e| ApiError::Transport(e.to_string()))
+    }
+
+    /// POST with no body and a Bearer token; the answer's body is ignored.
+    pub fn post_with_token(&self, path: &str, token: &str) -> Result<(), ApiError> {
+        let url = format!("{}{}", self.base.url, path);
+        self.agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .send_empty()
+            .map_err(map_error)?;
+        Ok(())
+    }
+}
+
+fn map_error(e: ureq::Error) -> ApiError {
+    match e {
+        ureq::Error::StatusCode(code) => ApiError::Status(code),
+        other => ApiError::Transport(other.to_string()),
     }
 }
 
@@ -129,9 +157,11 @@ mod tests {
     use super::{BaseUrl, check_base_url};
 
     fn ok(url: &str, local: bool) -> BaseUrl {
+        let origin = url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
         BaseUrl {
             url: url.to_string(),
             local,
+            origin,
         }
     }
 
