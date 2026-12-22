@@ -76,7 +76,7 @@ flo status
 flo cv full
 ```
 
-Token expired or lost? `flo token renew --email you@example.com` sends a new link to that address if it already completed a request (at most one e-mail a day), then `flo login` again.
+Token expired or lost? `flo token renew --email you@example.com` sends a new link to that address if it already completed a request (at most one e-mail every 15 minutes, 3 a day), then `flo login` again.
 
 `flo login` stores the token in the system keyring: Keychain on macOS, Credential Manager on Windows. The token is tied to the site it was checked against, and never sent to another `--base-url`. On macOS, after an update of `flo`, the system may ask once to let it read its keychain item: choose "Always Allow".
 

@@ -83,7 +83,8 @@ enum TokenCommand {
     ///
     /// Use it when your token expired or was lost: no form to fill again. The
     /// e-mail is only sent if this address already completed a token request,
-    /// and at most once a day. Then open the link, click "Afficher mon token",
+    /// at most once every 15 minutes and 3 times a day. Then open the link,
+    /// click "Afficher mon token",
     /// and run `flo login`.
     Renew {
         /// The address of your first token request
@@ -380,7 +381,7 @@ fn renew(client: &Client, email: &str) -> Outcome {
         })?;
     // Same answer whatever the address: the API never says whether it is known.
     println!(
-        "If this address already had a token, a new link is on its way (at most one e-mail a day)."
+        "If this address already had a token, a new link is on its way (at most one e-mail every 15 minutes, 3 a day)."
     );
     println!("Open it, click \"Afficher mon token\", then run `flo login`.");
     Ok(())
