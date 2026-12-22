@@ -70,6 +70,27 @@ enum Command {
     },
     /// Show whether a token is set and still accepted (never shows the token)
     Status,
+    /// Token tools
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum TokenCommand {
+    /// Get a new token link by e-mail, for an address that already had a token
+    ///
+    /// Use it when your token expired or was lost: no form to fill again. The
+    /// e-mail is only sent if this address already completed a token request,
+    /// at most once every 15 minutes and 3 times a day. Then open the link,
+    /// click "Afficher mon token",
+    /// and run `flo login`.
+    Renew {
+        /// The address of your first token request
+        #[arg(long)]
+        email: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -132,6 +153,9 @@ fn run(cli: Cli) -> Outcome {
         Command::Login { with_token } => login(&client, &store, with_token),
         Command::Logout { revoke } => logout(&client, &store, revoke),
         Command::Status => status(&client, &store),
+        Command::Token {
+            command: TokenCommand::Renew { email },
+        } => renew(&client, &email),
     }
 }
 
@@ -319,5 +343,68 @@ fn status(client: &Client, store: &dyn Store) -> Outcome {
             println!("Token:  not accepted (from {from})");
             Err(auth_error(e))
         }
+    }
+}
+
+/// A plausible e-mail address: the server does the real check.
+fn plausible_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    email.len() <= 254
+        && !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && email.chars().all(|c| c.is_ascii_graphic() || !c.is_ascii())
+        && !email.chars().any(|c| c.is_control() || c.is_whitespace())
+        && domain.chars().all(|c| c != '@')
+}
+
+fn renew(client: &Client, email: &str) -> Outcome {
+    let email = email.trim();
+    if !plausible_email(email) {
+        return Err((
+            EXIT_USAGE,
+            "that doesn't look like an e-mail address".into(),
+        ));
+    }
+    let body = serde_json::json!({ "email": email }).to_string();
+    client
+        .post_json("/token/renew", &body)
+        .map_err(|e| match e {
+            ApiError::Status(429) => (
+                EXIT_API,
+                "too many requests from this network: retry in an hour".into(),
+            ),
+            other => (EXIT_API, other.to_string()),
+        })?;
+    // Same answer whatever the address: the API never says whether it is known.
+    println!(
+        "If this address already had a token, a new link is on its way (at most one e-mail every 15 minutes, 3 a day)."
+    );
+    println!("Open it, click \"Afficher mon token\", then run `flo login`.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plausible_email;
+
+    #[test]
+    fn email_shape() {
+        assert!(plausible_email("grace@example.com"));
+        assert!(plausible_email("g.hopper+cv@sub.example.org"));
+        assert!(!plausible_email("grace"));
+        assert!(!plausible_email("@example.com"));
+        assert!(!plausible_email("grace@localhost"));
+        assert!(!plausible_email("grace@example.com."));
+        assert!(!plausible_email("grace @example.com"));
+        assert!(!plausible_email("a@b@example.com"));
+        assert!(!plausible_email("grace@exa\u{1b}mple.com"));
+        assert!(!plausible_email(&format!(
+            "{}@example.com",
+            "a".repeat(250)
+        )));
     }
 }

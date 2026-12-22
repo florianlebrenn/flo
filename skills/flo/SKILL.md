@@ -30,6 +30,7 @@ The full CV needs a personal token, valid 30 days, that the user gets at https:/
 - Never ask the user to paste the token into the conversation, never print it, never put it in a command you show. Tell the user to run `flo login` in their own terminal.
 - Run `flo status` before a token-gated command. Exit `4` means: no token, or the API refused it.
 - Don't set `--base-url` or `FLO_BASE_URL` on your own: the token is only sent to the site it belongs to.
+- Token expired or lost: `flo token renew --email <address>` e-mails a new link to an address that already had a token. Run it only when the user asks, with the user's own address, never someone else's. The answer is the same whether the address is known or not.
 
 Fields of the JSON, all optional, in this order: `title`, `domains` (list), `skills` (object of lists, by category: `languages`, `backend`, `frontend`, `ia`, `web`, `ops`, `cloud`), `years_experience` (whole years, rounded down), `highlights` (list), `availability` (free text, in French), then `@context` and `@type` (schema.org). New fields may appear: read them, don't fail on them.
 

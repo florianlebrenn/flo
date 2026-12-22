@@ -143,6 +143,17 @@ impl Client {
             .map_err(map_error)?;
         Ok(())
     }
+
+    /// POST a JSON body (already serialized); the answer's body is ignored.
+    pub fn post_json(&self, path: &str, body: &str) -> Result<(), ApiError> {
+        let url = format!("{}{}", self.base.url, path);
+        self.agent
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .send(body)
+            .map_err(map_error)?;
+        Ok(())
+    }
 }
 
 fn map_error(e: ureq::Error) -> ApiError {
