@@ -32,7 +32,7 @@ jobs:
           - { name: Ubuntu x86-64, runs-on: ubuntu-latest }
           - { name: Ubuntu ARM64, runs-on: ubuntu-24.04-arm }
           - { name: Alpine, runs-on: ubuntu-latest, image: "alpine:3.21", deps: "apk add --no-cache curl tar xz" }
-          - { name: Debian 11, runs-on: ubuntu-latest, image: "debian:11", deps: "apt-get update -q && apt-get install -qy curl xz-utils ca-certificates" }
+          - { name: Ubuntu 20.04, runs-on: ubuntu-latest, image: "ubuntu:20.04", deps: "apt-get update -q && apt-get install -qy curl xz-utils ca-certificates" }
           - { name: Rocky Linux 8, runs-on: ubuntu-latest, image: "rockylinux:8", deps: "dnf install -qy xz" }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runs-on }}
