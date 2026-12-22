@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/flo-cli-dark.svg">
+    <img src="assets/flo-cli-light.svg" alt="flo" width="320">
+  </picture>
+</p>
+
 # flo
 
 A small command-line client for the public API of [florianlebrenn.fr](https://florianlebrenn.fr), Florian LE BRENN's portfolio. It reads public data only: no account, no token, no telemetry.
