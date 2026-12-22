@@ -7,6 +7,7 @@
 use crate::api::{BaseUrl, DEFAULT_BASE_URL};
 
 /// Keyring service name; the entry's user name is the origin.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const SERVICE: &str = "flo";
 
 /// Longest token accepted; the API's are far shorter.
