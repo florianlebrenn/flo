@@ -53,7 +53,8 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, message)) => {
-            eprintln!("flo: {message}");
+            // Error text can quote the server (a URL, a header): keep it inert too.
+            eprintln!("flo: {}", summary::terminal_safe(&message));
             ExitCode::from(code)
         }
     }
@@ -71,6 +72,17 @@ fn run(cli: Cli) -> Result<(), (u8, String)> {
             // Parse even for --json, so a proxy's HTML page never passes for an answer.
             let parsed = summary::parse(&body).map_err(|e| (EXIT_RESPONSE, e.to_string()))?;
             if json {
+                // The JSON is printed unchanged, so it must not carry characters
+                // that drive a terminal (DEL, C1, CR, bidi overrides: JSON allows them).
+                if body
+                    .chars()
+                    .any(|c| summary::is_unsafe_char(c) && !matches!(c, '\n' | '\t'))
+                {
+                    return Err((
+                        EXIT_RESPONSE,
+                        "unexpected response from the API: control characters in the JSON".into(),
+                    ));
+                }
                 println!("{}", body.trim_end());
             } else {
                 print!("{}", summary::render(&parsed));

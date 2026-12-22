@@ -1,5 +1,5 @@
 # Installs a published release the way the README says, then runs it.
-# Runs after each successful release, and on demand for any tag.
+# Runs after each successful tag release, and on demand for any tag.
 name: Install check
 
 on:
@@ -17,12 +17,14 @@ permissions:
   contents: read
 
 env:
-  # Download path of the release under test, for the README's commands.
-  RELEASE_PATH: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && format('download/{0}', inputs.tag) || 'latest/download' }}
+  # The tag just released (a tag push's head_branch is the tag), or the one asked for.
+  # Validated in the first step of each job before any use.
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
 
 jobs:
   unix:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only releases from a tag push: Release also runs on pull requests, in plan mode.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +45,17 @@ jobs:
       run:
         shell: sh
     steps:
+      - name: Pick the release
+        run: |
+          set -e
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "RELEASE_PATH=latest/download" >> "$GITHUB_ENV"
+          elif printf '%s' "$RELEASE_TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?'; then
+            echo "RELEASE_PATH=download/$RELEASE_TAG" >> "$GITHUB_ENV"
+          else
+            echo "not a release tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
       - name: Installer's requirements
         if: matrix.deps
         run: ${{ matrix.deps }}
@@ -57,12 +70,15 @@ jobs:
           set -e
           flo="$RUNNER_TEMP/flo-home/bin/flo"
           "$flo" --version
+          if [ -n "$RELEASE_TAG" ]; then
+            "$flo" --version | grep -qx "flo ${RELEASE_TAG#v}"
+          fi
           "$flo" cv summary
           "$flo" cv summary --json > summary.json
           head -c 1 summary.json | grep -q '{'
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     name: Windows x64
     runs-on: windows-latest
     env:
@@ -71,16 +87,30 @@ jobs:
       run:
         shell: pwsh
     steps:
+      - name: Pick the release
+        run: |
+          $tag = $env:RELEASE_TAG
+          if (-not $tag) {
+            "RELEASE_PATH=latest/download" >> $env:GITHUB_ENV
+          } elseif ($tag -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
+            "RELEASE_PATH=download/$tag" >> $env:GITHUB_ENV
+          } else {
+            Write-Error "not a release tag: $tag"
+            exit 1
+          }
       - name: Install (README command)
         run: |
           $env:FLO_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'flo-home'
+          # RELEASE_PATH was validated above: it can't break out of this string.
           powershell -ExecutionPolicy Bypass -c "irm https://github.com/florianlebrenn/flo/releases/$env:RELEASE_PATH/flo-installer.ps1 | iex"
       - name: Run
         run: |
           $ErrorActionPreference = 'Stop'
           $flo = Join-Path $env:RUNNER_TEMP 'flo-home\bin\flo.exe'
-          & $flo --version
+          $version = & $flo --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $version
+          if ($env:RELEASE_TAG -and $version -ne "flo $($env:RELEASE_TAG.Substring(1))") { throw "installed $version, expected $env:RELEASE_TAG" }
           & $flo cv summary
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $json = & $flo cv summary --json | ConvertFrom-Json

@@ -45,6 +45,20 @@ pub fn parse(body: &str) -> Result<Summary, ParseError> {
     serde_json::from_str(body).map_err(|e| ParseError::Invalid(e.to_string()))
 }
 
+/// Server text made inert for a terminal: every control character (C0 with
+/// newlines, DEL, C1) and every bidi override or isolate becomes U+FFFD.
+/// One character in, one character out, so widths stay right.
+pub fn terminal_safe(text: &str) -> String {
+    text.chars()
+        .map(|c| if is_unsafe_char(c) { '\u{FFFD}' } else { c })
+        .collect()
+}
+
+/// Characters that can drive a terminal or reorder what it shows.
+pub fn is_unsafe_char(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Category keys as the API sends them, with a readable label.
 fn category_label(key: &str) -> String {
     match key {
@@ -56,6 +70,7 @@ fn category_label(key: &str) -> String {
         "ops" => "Ops".into(),
         "cloud" => "Cloud".into(),
         other => {
+            let other = terminal_safe(other);
             let mut chars = other.chars();
             match chars.next() {
                 Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -68,10 +83,10 @@ fn category_label(key: &str) -> String {
 /// A JSON value on one line: strings without quotes, lists joined by commas.
 fn inline(value: &Value) -> String {
     match value {
-        Value::String(s) => s.clone(),
+        Value::String(s) => terminal_safe(s),
         Value::Array(items) => items.iter().map(inline).collect::<Vec<_>>().join(", "),
         Value::Null => String::new(),
-        other => other.to_string(),
+        other => terminal_safe(&other.to_string()),
     }
 }
 
@@ -79,6 +94,7 @@ pub fn render(summary: &Summary) -> String {
     let mut out = String::new();
 
     if let Some(title) = &summary.title {
+        let title = terminal_safe(title);
         let _ = writeln!(out, "{title}");
         let _ = writeln!(out, "{}", "=".repeat(title.chars().count()));
     }
@@ -86,13 +102,13 @@ pub fn render(summary: &Summary) -> String {
         let _ = writeln!(out, "Experience:   {years}+ years");
     }
     if let Some(availability) = &summary.availability {
-        let _ = writeln!(out, "Availability: {availability}");
+        let _ = writeln!(out, "Availability: {}", terminal_safe(availability));
     }
 
     if !summary.domains.is_empty() {
         let _ = writeln!(out, "\nDomains");
         for domain in &summary.domains {
-            let _ = writeln!(out, "  - {domain}");
+            let _ = writeln!(out, "  - {}", terminal_safe(domain));
         }
     }
 
@@ -108,7 +124,7 @@ pub fn render(summary: &Summary) -> String {
     if !summary.highlights.is_empty() {
         let _ = writeln!(out, "\nHighlights");
         for highlight in &summary.highlights {
-            let _ = writeln!(out, "  - {highlight}");
+            let _ = writeln!(out, "  - {}", terminal_safe(highlight));
         }
     }
 
@@ -169,6 +185,33 @@ mod tests {
         assert!(text.contains("  Training: {\"hours\":150}"));
         assert!(text.contains("  Remote: true"));
         assert!(!text.contains("Skills"));
+    }
+
+    /// Security audit run-1: escape sequences sent by the server must not
+    /// reach the terminal, in values, keys or unknown fields.
+    #[test]
+    fn neutralizes_terminal_control_sequences() {
+        let body = r#"{
+            "title": "T\u001b]0;spoofed\u0007",
+            "availability": "now\rlater",
+            "domains": ["a\u009b2J"],
+            "skills": {"k\u001b[31m": ["x\u202ey"]},
+            "highlights": ["\u001b[2J\u001b[Hfake", "line\nbreak"],
+            "new\u001b": {"nested": "\u007f"}
+        }"#;
+        let text = render(&parse(body).unwrap());
+        let bad: Vec<char> = text
+            .chars()
+            .filter(|&c| c != '\n' && is_unsafe_char(c))
+            .collect();
+        assert!(bad.is_empty(), "unsafe characters left: {bad:?}");
+        assert!(text.contains("T\u{FFFD}]0;spoofed\u{FFFD}"));
+        assert!(
+            text.contains("  - line\u{FFFD}break\n"),
+            "a field can't add lines"
+        );
+        // Same length in, same length out: the underline still fits the title.
+        assert!(text.contains(&format!("\n{}\n", "=".repeat(13))));
     }
 
     #[test]
