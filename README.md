@@ -57,6 +57,7 @@ gh attestation verify flo-aarch64-apple-darwin.tar.xz --repo florianlebrenn/flo 
 | `flo login` | Store your token in the system keyring, after checking it works |
 | `flo status` | Is a token set, and does the API accept it? (never shows the token) |
 | `flo logout [--revoke]` | Remove the stored token; `--revoke` also cancels it on the server |
+| `flo token renew --email you@example.com` | Token expired or lost: get a new link by e-mail, without filling the form again |
 | `flo --help` | All commands and options |
 
 `--base-url` (or `FLO_BASE_URL`) points `flo` at another server. It must use `https://` (redirects too), except `http://` to `localhost`, `127.0.0.1` or `[::1]`, and it can't contain a user name, a query or a fragment.
@@ -74,6 +75,8 @@ flo login                       # paste the token at the hidden prompt
 flo status
 flo cv full
 ```
+
+Token expired or lost? `flo token renew --email you@example.com` sends a new link to that address if it already completed a request (at most one e-mail a day), then `flo login` again.
 
 `flo login` stores the token in the system keyring: Keychain on macOS, Credential Manager on Windows. The token is tied to the site it was checked against, and never sent to another `--base-url`. On macOS, after an update of `flo`, the system may ask once to let it read its keychain item: choose "Always Allow".
 
