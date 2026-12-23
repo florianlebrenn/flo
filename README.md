@@ -13,7 +13,7 @@ A small command-line client for the public API of [florianlebrenn.fr](https://fl
 $ flo cv summary
 Consultant ingénieur IA — Go / TypeScript / React
 =================================================
-Experience:   10+ years
+Experience:   15+ years
 ...
 ```
 
