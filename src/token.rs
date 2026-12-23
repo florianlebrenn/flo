@@ -64,19 +64,23 @@ impl Store for Keyring {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-const NO_KEYRING: &str = "flo has no system keyring support on this system: set FLO_TOKEN \
-     instead, for example from a password manager (see `flo login --help`)";
+fn no_keyring() -> String {
+    format!(
+        "flo has no system keyring support on this system: set FLO_TOKEN instead, for example \
+         from a password manager (see `flo login --help`). Get a token at {REQUEST_URL}"
+    )
+}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 impl Store for Keyring {
     fn get(&self, _origin: &str) -> Result<Option<String>, String> {
-        Err(NO_KEYRING.into())
+        Err(no_keyring())
     }
     fn set(&self, _origin: &str, _token: &str) -> Result<(), String> {
-        Err(NO_KEYRING.into())
+        Err(no_keyring())
     }
     fn delete(&self, _origin: &str) -> Result<bool, String> {
-        Err(NO_KEYRING.into())
+        Err(no_keyring())
     }
 }
 
@@ -94,6 +98,11 @@ pub fn validate(raw: &str) -> Result<String, &'static str> {
     }
     Ok(token.to_string())
 }
+
+/// The form to ask for a token. `src` and `utm_*` tell the site that the
+/// visitor comes from flo: nothing about the user.
+pub const REQUEST_URL: &str =
+    "https://florianlebrenn.fr/token.html?src=flo&utm_campaign=flo-cli&utm_term=cli";
 
 /// The origin of the default site.
 pub fn default_origin() -> &'static str {

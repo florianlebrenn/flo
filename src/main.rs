@@ -52,8 +52,10 @@ enum Command {
     },
     /// Store an API token in the system keyring, after checking it works
     ///
-    /// Get a token at https://florianlebrenn.fr (e-mail link, then "Afficher
-    /// mon token"). The keyring is the Keychain on macOS and the Credential
+    /// Get a token (e-mail link, then "Afficher mon token") at
+    /// https://florianlebrenn.fr/token.html?src=flo&utm_campaign=flo-cli&utm_term=cli
+    ///
+    /// The keyring is the Keychain on macOS and the Credential
     /// Manager on Windows. On Linux, set FLO_TOKEN instead, for example from a
     /// password manager:
     /// FLO_TOKEN="$(op read 'op://Private/flo/token')" flo cv full
@@ -179,9 +181,9 @@ fn require_token(client: &Client, store: &dyn Store) -> Result<String, (u8, Stri
         Ok(None) => Err((
             EXIT_AUTH,
             format!(
-                "no token for {}: run `flo login`, or set FLO_TOKEN (get a token at {})",
+                "no token for {}: run `flo login`, or set FLO_TOKEN. Get a token at {}",
                 base.origin,
-                token::default_origin()
+                token::REQUEST_URL
             ),
         )),
         Err(why) => Err((EXIT_AUTH, why)),
